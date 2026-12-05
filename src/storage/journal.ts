@@ -10,6 +10,7 @@ import type { Calendar } from '../appointments/calendar.js';
 import type { Case } from '../referrals/case.js';
 import type { Ledger } from '../delivery/funding.js';
 import type { Work } from '../delivery/work.js';
+import type { SitePlan } from '../plans/plan.js';
 
 export interface Audit {
     revision: number;
@@ -26,6 +27,7 @@ export interface State {
     ledger: Ledger;
     work: Record<string, Work>;
     receipts: Record<string, string>;
+    plans: Record<string, SitePlan>;
 }
 
 interface Envelope {
@@ -74,7 +76,14 @@ function emptyState(): State {
         ledger: { programs: {}, encumbrances: {}, entries: [] },
         work: {},
         receipts: {},
+        plans: {},
     };
+}
+
+/** 旧版本快照缺少多厂区计划集合时补齐，保证历史日志可继续办理 */
+function normalizeState(state: State): State {
+    state.plans ??= {};
+    return state;
 }
 
 function revisionFile(revision: number): string {
@@ -130,7 +139,7 @@ export class Journal {
     read<T>(query: (state: State, revision: number) => T): T {
         const history = this.history();
         const head = history.at(-1)?.data;
-        return query(head?.state ?? emptyState(), head?.revision ?? 0);
+        return query(head ? normalizeState(head.state) : emptyState(), head?.revision ?? 0);
     }
 
     audit(after: number, limit: number, target?: string) {
@@ -161,7 +170,7 @@ export class Journal {
                 timestampOrder(head.data.command.at, command.at);
             }
             const revision = history.length + 1;
-            const state = head?.data.state ?? emptyState();
+            const state = head ? normalizeState(head.data.state) : emptyState();
             const result = mutate(state);
             const introduced = this.append({
                 version: 1,

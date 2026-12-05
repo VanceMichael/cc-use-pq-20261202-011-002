@@ -2,6 +2,7 @@ import { cap, conflict, missing, overlaps, type Instant } from '../rules.js';
 import { availability, slotById, type Calendar } from '../appointments/calendar.js';
 import { evidenceFor, type Capability, type Eligibility, type Provider } from '../providers/catalog.js';
 import type { ScopeLine } from '../delivery/work.js';
+import type { PartyKind } from '../plans/plan.js';
 
 export interface RequestInput {
     id: string;
@@ -12,6 +13,12 @@ export interface RequestInput {
     openFrom: Instant;
     openUntil: Instant;
     maximumQuote: number;
+}
+
+export interface PlanLink {
+    planId: string;
+    siteId: string;
+    party: PartyKind;
 }
 
 export interface Offer {
@@ -36,6 +43,10 @@ export interface Case extends RequestInput {
     acceptedOffer?: string;
     finalizedAt?: Instant;
     finalReason?: string;
+    /** 多厂区计划中该承担方厂区给出的多个可用窗口；缺省时沿用 openFrom/openUntil 单窗口 */
+    windows?: { from: Instant; to: Instant }[];
+    /** 归属的多厂区计划、厂区与承担方 */
+    planLink?: PlanLink;
 }
 
 export function openCase(cases: Record<string, Case>, input: RequestInput, now: Instant): Case {
@@ -145,10 +156,17 @@ export function settleCase(record: Case, now: Instant): void {
     record.finalizedAt ??= now;
 }
 
+export function slotWithinRequestWindows(record: Case, slotStart: Instant, slotEnd: Instant): boolean {
+    if (record.windows?.length) {
+        return record.windows.some(window => slotStart >= window.from && slotEnd <= window.to);
+    }
+    return slotStart >= record.openFrom && slotEnd <= record.openUntil;
+}
+
 export function eligibilityFor(record: Case, provider: Provider, calendar: Calendar, slotId: string) {
     const slot = slotById(calendar, slotId);
     if (slot.providerId !== provider.id
-        || slot.start < record.openFrom || slot.end > record.openUntil
+        || !slotWithinRequestWindows(record, slot.start, slot.end)
         || !slot.capabilities.includes(record.capability)) {
         return undefined;
     }
@@ -190,6 +208,12 @@ export function ensureNoOverlap(cases: Record<string, Case>, record: Case, calen
     const slot = slotById(calendar, slotId);
     for (const other of Object.values(cases)) {
         if (other.id !== record.id && other.enterpriseId === record.enterpriseId && other.status === 'booked') {
+            // 同一联合厂区的设备/流程两条履约单有意共享相交会面窗口，不算企业时段冲突
+            if (record.planLink && other.planLink
+                && record.planLink.planId === other.planLink.planId
+                && record.planLink.siteId === other.planLink.siteId) {
+                continue;
+            }
             const promised = slotById(calendar, signedOffer(other).slotId);
             if (overlaps(slot.start, slot.end, promised.start, promised.end)) {
                 conflict('enterprise_overlap', '企业在该时段已有一笔正式服务预约');

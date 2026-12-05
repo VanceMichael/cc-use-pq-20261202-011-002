@@ -8,8 +8,9 @@ import * as referrals from '../referrals/case.js';
 import * as views from '../referrals/views.js';
 import type { Journal, State } from '../storage/journal.js';
 import * as input from './inputs.js';
+import { planQueries } from './plan-queries.js';
 
-interface Query {
+export interface Query {
     journal: Journal;
     state: State;
     actor: Actor;
@@ -18,7 +19,7 @@ interface Query {
     ids: string[];
 }
 
-interface QueryRoute {
+export interface QueryRoute {
     pattern: RegExp;
     run: (query: Query) => unknown;
 }
@@ -72,7 +73,8 @@ export const queries: QueryRoute[] = [
                     const options = referrals.candidates(record, state.providers, state.calendar, now)
                         .filter(candidate => candidate.providerId === ids[0]);
                     return options.length ? [{ id: record.id, capability: record.capability, district: record.district,
-                        maximumQuote: record.maximumQuote, openUntil: record.openUntil, options }] : [];
+                        maximumQuote: record.maximumQuote, openUntil: record.openUntil, options,
+                        ...(record.planLink ? { plan: { ...record.planLink } } : {}) }] : [];
                 })
                 .sort((a, b) => a.openUntil.localeCompare(b.openUntil) || a.id.localeCompare(b.id));
         },
@@ -164,4 +166,5 @@ export const queries: QueryRoute[] = [
                 input.optional(parameter(params, 'target'), item => input.identifier(item, '记录编号')));
         },
     },
+    ...planQueries,
 ];

@@ -1,7 +1,17 @@
 import { addMinutes, cap, conflict, keyFor, missing, type Instant } from '../rules.js';
 
-export const capabilities = ['diagnostics', 'accounting', 'digitization', 'training', 'legal'] as const;
+export const capabilities = ['diagnostics', 'equipment', 'process', 'accounting', 'digitization', 'training', 'legal'] as const;
 export type Capability = typeof capabilities[number];
+
+export const capabilityLabels: Record<Capability, string> = {
+    diagnostics: '生产诊断',
+    equipment: '设备诊断',
+    process: '流程诊断',
+    accounting: '财务记账',
+    digitization: '数字化',
+    training: '培训',
+    legal: '法务咨询',
+};
 
 export interface Accreditation {
     id: string;

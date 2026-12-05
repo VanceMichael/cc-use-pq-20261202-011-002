@@ -8,6 +8,7 @@ import * as referrals from '../referrals/case.js';
 import * as transfers from '../referrals/transfers.js';
 import type { State } from '../storage/journal.js';
 import * as input from './inputs.js';
+import { planMutations } from './plan-commands.js';
 
 type Body = Record<string, unknown>;
 export interface Context {
@@ -248,4 +249,5 @@ export const mutations: MutationRoute[] = [
             return transfers.expire(state, now);
         },
     },
+    ...planMutations,
 ];

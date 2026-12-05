@@ -1,6 +1,7 @@
 import { cap, instant, ServiceError, type Actor } from '../rules.js';
 import { capabilities } from '../providers/catalog.js';
 import { stageNames } from '../delivery/work.js';
+import { partyKinds } from '../plans/plan.js';
 import type { IncomingHttpHeaders } from 'node:http';
 
 const reserved = new Set(Object.getOwnPropertyNames(Object.prototype));
@@ -136,6 +137,107 @@ export function programInput(data: Record<string, unknown>) {
         year: int(data.year, '资金年度', 2020, 2100),
         budget: money(data.budget, '计划额度'),
         enterpriseLimit: money(data.enterpriseLimit, '单企业年度额度'),
+    };
+}
+
+function windowInput(value: unknown) {
+    const item = object(value);
+    return {
+        from: instant(item.from, '窗口起始时间'),
+        to: instant(item.to, '窗口结束时间'),
+    };
+}
+
+function partyRequirementInput(value: unknown) {
+    const item = object(value);
+    return {
+        party: choice(item.party, '承担方类别', partyKinds),
+        capability: choice(item.capability, '服务事项', capabilities),
+        title: optional(item.title, entry => text(entry, '事项说明', 200)),
+    };
+}
+
+export function siteInput(value: unknown) {
+    const data = object(value);
+    const windows = list(data.windows, '厂区可用窗口', 1, 5, windowInput);
+    for (const window of windows) {
+        if (window.from >= window.to) {
+            cap('site_window', '厂区可用窗口结束须晚于起始');
+        }
+    }
+    const parties = list(data.parties, '需参加的服务事项', 1, 2, partyRequirementInput);
+    const kinds = new Set(parties.map(party => party.party));
+    if (kinds.size !== parties.length) {
+        cap('site_party_duplicate', '同一厂区的同一承担方不可重复');
+    }
+    if (parties.length === 2 && !(kinds.has('equipment') && kinds.has('process'))) {
+        cap('site_parties_invalid', '必须联合办理的厂区须同时包含设备机构与流程机构');
+    }
+    return {
+        id: identifier(data.id, '厂区编号'),
+        district: identifier(data.district, '厂区地点地区'),
+        place: optional(data.place, entry => text(entry, '厂区地点说明', 200)),
+        windows,
+        parties,
+    };
+}
+
+export function planInput(data: Record<string, unknown>) {
+    const id = identifier(data.id, '多厂区计划编号');
+    const sites = list(data.sites, '厂区清单', 1, 12, siteInput);
+    const siteIds = new Set<string>();
+    const legPattern = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
+    for (const site of sites) {
+        if (siteIds.has(site.id)) {
+            cap('site_exists_in_plan', '同一计划内厂区编号不可重复');
+        }
+        siteIds.add(site.id);
+        for (const party of site.parties) {
+            const legId = `${id}-${site.id}-${party.party}`;
+            if (!legPattern.test(legId)) {
+                cap('plan_identifier_too_long', '计划或厂区编号过长，组合后的履约单编号须为 64 字符以内');
+            }
+        }
+    }
+    return {
+        id,
+        enterpriseId: identifier(data.enterpriseId, '受益企业'),
+        totalCap: money(data.totalCap, '企业确认的计划总额上限'),
+        summary: text(data.summary, '多厂区办理说明', 2000),
+        sites,
+    };
+}
+
+export function planSelectionInput(data: Record<string, unknown>) {
+    const selections = list(data.selections, '厂区确认选择', 1, 2, value => {
+        const item = object(value);
+        return {
+            party: choice(item.party, '承担方类别', partyKinds),
+            offerId: identifier(item.offerId, '报价编号'),
+        };
+    });
+    const parties = new Set<string>();
+    for (const selection of selections) {
+        if (parties.has(selection.party)) {
+            cap('duplicate_party_selection', '同一承担方只能选择一条报价');
+        }
+        parties.add(selection.party);
+    }
+    return selections;
+}
+
+export function opinionInput(data: Record<string, unknown>) {
+    return {
+        evidence: identifier(data.evidence, '联合意见凭证'),
+        note: text(data.note, '联合意见说明', 500),
+    };
+}
+
+export function opinionReviewInput(data: Record<string, unknown>) {
+    return {
+        evidence: identifier(data.evidence, '联合意见凭证'),
+        decision: choice(data.decision, '验收结论', ['accepted', 'returned'] as const),
+        note: text(data.note, '验收说明', 500),
     };
 }
 

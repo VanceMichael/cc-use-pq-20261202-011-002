@@ -14,7 +14,11 @@ export interface OfferInput {
 }
 
 function holdKey(record: referrals.Case, offer: { id: string }): string {
-    return keyFor(record.id, offer.id);
+    return holdKeyFor(record.id, offer.id);
+}
+
+export function holdKeyFor(caseId: string, offerId: string): string {
+    return keyFor(caseId, offerId);
 }
 
 function release(
@@ -67,13 +71,21 @@ export function revoke(state: State, record: referrals.Case, offer: referrals.Of
     return offer;
 }
 
-export function accept(state: State, record: referrals.Case, offer: referrals.Offer, now: Instant) {
+export function confirmAcceptedOffer(
+    state: State,
+    record: referrals.Case,
+    offer: referrals.Offer,
+    now: Instant,
+    options: { enterpriseOverlap?: boolean } = {},
+) {
     const provider = catalog.byProvider(state.providers, offer.providerId);
     const eligibility = referrals.eligibilityFor(record, provider, state.calendar, offer.slotId);
     if (!eligibility || eligibility.accreditationId !== offer.eligibility.accreditationId) {
         conflict('offer_evidence_changed', '该机构的资质已变化，请重新办理邀约');
     }
-    referrals.ensureNoOverlap(state.cases, record, state.calendar, offer.slotId);
+    if (options.enterpriseOverlap !== false) {
+        referrals.ensureNoOverlap(state.cases, record, state.calendar, offer.slotId);
+    }
     referrals.sign(record, offer, now);
     calendar.confirm(state.calendar, holdKey(record, offer), now);
     funding.reserve(state.ledger, record.id, offer.fundingId, record.enterpriseId, offer.quote, now);
@@ -87,6 +99,10 @@ export function accept(state: State, record: referrals.Case, offer: referrals.Of
         appointment: calendar.holdById(state.calendar, holdKey(record, offer)),
         work: state.work[record.id],
     };
+}
+
+export function accept(state: State, record: referrals.Case, offer: referrals.Offer, now: Instant) {
+    return confirmAcceptedOffer(state, record, offer, now);
 }
 
 export function updateProviderOffers(state: State, provider: catalog.Provider, now: Instant): string[] {
@@ -188,9 +204,33 @@ export function finishInvoice(
     }
     const invoice = work.decideInvoice(delivery, id, decision, note, receipt, now);
     if (invoice.status === 'approved' && invoice.receipt) {
+        assertPlanPaymentCap(state, record, invoice.amount);
         funding.settle(state.ledger, record.id, invoice.amount, now, invoice.receipt);
         referrals.settleCase(record, now);
         state.receipts[invoice.receipt] = work.invoiceKey(delivery, invoice.id);
     }
     return invoice;
+}
+
+/** 多厂区计划的总支付仍受企业确认的计划上限约束（与各地区资金计划额度并行生效） */
+function assertPlanPaymentCap(state: State, record: referrals.Case, amount: number): void {
+    const link = record.planLink;
+    const plan = link ? state.plans[link.planId] : undefined;
+    if (!plan || plan.status !== 'active') {
+        return;
+    }
+    let paid = 0;
+    for (const site of Object.values(plan.sites)) {
+        for (const track of Object.values(site.tracks)) {
+            if (!track) {
+                continue;
+            }
+            for (const legId of track.legIds) {
+                paid += state.ledger.encumbrances[legId]?.paid ?? 0;
+            }
+        }
+    }
+    if (paid + amount > plan.totalCap) {
+        conflict('plan_cap_exceeded', '该笔请款会超出企业确认的多厂区计划总额上限');
+    }
 }
